@@ -3,7 +3,7 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:vwp="clr-namespace:WpfToolkit.Controls;assembly=VirtualizingWrapPanel"
  xmlns:controls="clr-namespace:RawTagWpf.Controls"
- Title="RawTag · Location &amp; time" Width="1280" Height="820" MinWidth="960" MinHeight="640"
+ Title="RawTag · Location &amp; time" Icon="RawTagAppIcon.ico" Width="1280" Height="820" MinWidth="960" MinHeight="640"
  WindowStartupLocation="CenterScreen" Background="#F3F5F9" FontFamily="Segoe UI" FontSize="13"
  Foreground="#202A40" Loaded="Window_Loaded" Closing="Window_Closing">
  <Window.Resources>
