@@ -34,6 +34,8 @@ internal static class Program
         {
             ("Read ARW-style TIFF EXIF, signed altitude, subseconds, and embedded JPEG", ReadRaw),
             ("Read real JPEG EXIF and distinguish missing/placeholder GPS", ReadJpeg),
+            ("Track EXIF versus XMP locations, including timestamp-only sidecars and live updates", LocationProvenance),
+            ("Build Google Maps pin links with invariant coordinates and reject invalid locations", GoogleMapsLinks),
             ("Read JPEG thumbnails relative to their EXIF segment", JpegThumbnailOffsets),
             ("Fall back from corrupt thumbnails and keep loading unreadable previews", CorruptPreviews),
             ("Write Adobe XMP with GPS and +6-hour midnight rollover", WriteXmp),
@@ -50,6 +52,7 @@ internal static class Program
             ("Persist inputs and window geometry; recover from corrupt settings", SettingsRoundTrip),
             ("Exercise WPF selection, update buttons, XMP writing, filtering, and rendering", UiWorkflow),
             ("Select and reveal the nearest source while preserving destination multiselection", SourceMatchingUi),
+            ("Open map context menus for the clicked image and disable unlocated images", LocationContextMenus),
             ("Bound thumbnail dimensions and release large compressed preview buffers", DetachedThumbnails),
             ("Bound the preview cache and cancel thumbnail requests", ThumbnailCache),
             ("Reuse completed previews when scrolling cancels their original request", CanceledPreviewCache),
@@ -109,6 +112,50 @@ internal static class Program
         var xmp = new XmpReader().Extract(File.ReadAllBytes(image.SidecarPath));
         Check(!xmp.HasError && xmp.XmpMeta is not null, "Independent XMP parser rejected output.");
         Check(!System.IO.Directory.EnumerateFiles(Path.GetDirectoryName(image.FilePath)!, "*.tmp").Any(), "Temporary sidecar left behind.");
+    }
+
+    private static void LocationProvenance()
+    {
+        var exifPath = Fixture("location-source/exif.arw", true);
+        var exif = Catalog.ReadImage(exifPath, true, loadThumbnail: false);
+        Equal(PhotoLocationSource.Exif, exif.LocationSource);
+        Check(exif.IsLocationFromExif && !exif.IsLocationFromXmp, "EXIF GPS must use a globe badge.");
+        var unlocatedPath = Fixture("location-source/unlocated.arw", false);
+        var unlocated = Catalog.ReadImage(unlocatedPath, true, loadThumbnail: false);
+        Equal(PhotoLocationSource.None, unlocated.LocationSource);
+        Check(!unlocated.IsLocationFromExif && !unlocated.IsLocationFromXmp, "Unlocated image must not show either badge.");
+
+        const string timeOnly = """
+            <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/">
+            <exif:DateTimeOriginal>2025-07-11T04:30:12.125</exif:DateTimeOriginal>
+            </rdf:Description></rdf:RDF></x:xmpmeta>
+            """;
+        File.WriteAllText(exif.SidecarPath, timeOnly);
+        var exifWithSidecar = Catalog.ReadImage(exifPath, true, loadThumbnail: false);
+        Equal(PhotoLocationSource.Exif, exifWithSidecar.LocationSource);
+        Check(exifWithSidecar.IsLocationFromExif && !exifWithSidecar.IsLocationFromXmp,
+            "A timestamp-only sidecar must not turn an EXIF globe into an XMP badge.");
+        File.WriteAllText(unlocated.SidecarPath, timeOnly);
+        Equal(PhotoLocationSource.None, Catalog.ReadImage(unlocatedPath, true, loadThumbnail: false).LocationSource);
+
+        var sidecarLocation = new PhotoLocation(51.5, -0.12, 25);
+        var corrected = Sidecars.Write(exifWithSidecar, sidecarLocation);
+        exifWithSidecar.SetDisplayedMetadata(sidecarLocation, corrected, true, PhotoLocationSource.Xmp);
+        Check(exifWithSidecar.IsLocationFromXmp && !exifWithSidecar.IsLocationFromExif,
+            "A live sidecar update must change the effective badge to XMP.");
+        var reloaded = Catalog.ReadImage(exifPath, true, loadThumbnail: false);
+        Equal(PhotoLocationSource.Xmp, reloaded.LocationSource);
+        Near(sidecarLocation.Latitude, reloaded.Location!.Latitude);
+        Near(Paris.Latitude, reloaded.ExifLocation!.Latitude);
+        Check(reloaded.IsLocationFromXmp && reloaded.LocationSourceText.StartsWith("XMP"), "Sidecar GPS origin not reported.");
+        Equal(PhotoLocationSource.Exif, Catalog.ReadImage(exifPath, false, loadThumbnail: false).LocationSource);
+
+        Sidecars.Write(unlocated, sidecarLocation);
+        Check(Catalog.ReadImage(unlocatedPath, true, loadThumbnail: false).IsLocationFromXmp,
+            "A sidecar-only location must use the XMP badge after refresh.");
+        File.WriteAllText(exif.SidecarPath, "<broken");
+        Equal(PhotoLocationSource.Exif, Catalog.ReadImage(exifPath, true, loadThumbnail: false).LocationSource);
     }
 
     private static void JpegThumbnailOffsets()
@@ -272,8 +319,9 @@ internal static class Program
         var service = new SettingsService(path);
         Equal(6d, service.Load(out _).TimeDifferenceHours);
         Equal(60, service.Load(out _).MatchWindowMinutes);
+        Check(service.Load(out _).SelectClosestMatch, "Automatic matching must default to checked.");
         service.Save(new AppSettings { SourceFolder = "C:\\Photos", SourcePattern = "*.heic", DestinationFolder = "D:\\RAW",
-            DestinationPattern = "*.ARW", OnlyUnlocated = false, TimeDifferenceHours = -3.5, MatchWindowMinutes = 180,
+            DestinationPattern = "*.ARW", OnlyUnlocated = false, SelectClosestMatch = false, TimeDifferenceHours = -3.5, MatchWindowMinutes = 180,
             Left = 80, Top = 90, Width = 1320, Height = 840, Maximized = true });
         var read = service.Load(out var warning);
         Equal("C:\\Photos", read.SourceFolder); Equal("*.heic", read.SourcePattern);
@@ -282,7 +330,9 @@ internal static class Program
         Equal(80d, read.Left); Equal(90d, read.Top); Equal(1320d, read.Width); Equal(840d, read.Height);
         Equal(-3.5, read.TimeDifferenceHours);
         Equal(180, read.MatchWindowMinutes);
+        Check(!read.SelectClosestMatch, "Unchecked automatic matching preference did not persist.");
         File.WriteAllText(path, "{\"SourcePattern\":\"*.jpeg\"}");
+        Check(service.Load(out _).SelectClosestMatch, "Existing settings without the new option must default to checked.");
         Equal(6d, service.Load(out _).TimeDifferenceHours);
         Equal(60, service.Load(out _).MatchWindowMinutes);
         File.WriteAllText(path, "{\"MatchWindowMinutes\":150}");
@@ -343,6 +393,8 @@ internal static class Program
         window.OnlyUnlocated = false;
         Equal(2, destination.Items.Count);
         Check(window.DestinationImages[0].HasLocation, "Globe flag not updated.");
+        Check(window.DestinationImages.All(i => i.IsLocationFromXmp && !i.IsLocationFromExif),
+            "Sidecar updates did not update destination badge provenance.");
         Equal(CaptureTime.AddHours(6), Sidecars.Read(Path.ChangeExtension(destinationPath, ".xmp")).CaptureTime);
         timePicker.SelectedItem = 6.5d;
         Equal(6.5, window.TimeDifferenceHours);
@@ -352,10 +404,20 @@ internal static class Program
         PumpUntil(() => window.IsIdle);
         Equal(CaptureTime.AddHours(6.5), Sidecars.Read(Path.ChangeExtension(destinationPath, ".xmp")).CaptureTime);
         Equal(CaptureTime.AddHours(6.5), Sidecars.Read(Path.ChangeExtension(secondDestinationPath, ".xmp")).CaptureTime);
+        var embeddedGps = Catalog.ReadImage(Fixture("ui/destination/DSC0005.arw", true), true, loadThumbnail: false);
+        window.DestinationImages.Add(embeddedGps);
+        destination.SelectedItem = embeddedGps;
         window.UpdateLayout();
-        PumpUntil(() => Descendants<ThumbnailImage>(window).Count() == 4
+        PumpUntil(() => Descendants<ThumbnailImage>(window).Count() == 5
             && Descendants<ThumbnailImage>(window).All(i => i.Source is not null));
         window.UpdateLayout();
+        Equal(2, Descendants<Border>(destination).Count(b => b.Name == "XmpLocationBadge" && b.Visibility == Visibility.Visible));
+        Equal(1, Descendants<Border>(destination).Count(b => b.Name == "ExifLocationBadge" && b.Visibility == Visibility.Visible));
+        Equal(1, Descendants<Border>(source).Count(b => b.Name == "ExifLocationBadge" && b.Visibility == Visibility.Visible));
+        Equal(0, Descendants<Border>(source).Count(b => b.Name == "XmpLocationBadge" && b.Visibility == Visibility.Visible));
+        CheckPhotoToolTip(source, window.SourceImages.Single(i => i.HasLocation), window.Thumbnails);
+        CheckPhotoToolTip(destination, window.DestinationImages.First(i => i.IsLocationFromXmp), window.Thumbnails);
+        CheckPhotoToolTip(destination, embeddedGps, window.Thumbnails);
         var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(window);
         var encoder = new PngBitmapEncoder();
@@ -384,6 +446,131 @@ internal static class Program
         }
     }
 
+    private static void CheckPhotoToolTip(ListBox list, ImageItem image, ThumbnailService cache)
+    {
+        var card = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(image);
+        var owner = Descendants<FrameworkElement>(card).Single(element => element.ToolTip is ToolTip);
+        var thumbnail = Descendants<ThumbnailImage>(card).Single();
+        var tooltip = (ToolTip)owner.ToolTip;
+        var cachedCount = cache.CachedCount;
+        try
+        {
+            tooltip.PlacementTarget = owner;
+            tooltip.IsOpen = true;
+            PumpUntil(() => Descendants<Image>(tooltip).Any(element => element.Name == "HoverPreviewImage" && element.Source is not null && element.ActualWidth > 0));
+            var largePreview = Descendants<Image>(tooltip).Single(element => element.Name == "HoverPreviewImage");
+            Check(ReferenceEquals(thumbnail.Source, largePreview.Source), "Hover preview did not reuse the card's bitmap.");
+            Check(largePreview.ActualWidth > thumbnail.ActualWidth && largePreview.ActualHeight > thumbnail.ActualHeight,
+                "Hover preview is not larger than the thumbnail.");
+            var text = Descendants<TextBlock>(tooltip).Select(block => block.Text).ToArray();
+            foreach (var expected in new[] { image.FileName, image.CaptureTimeText, image.LocationSourceText, image.FilePath })
+                Check(text.Contains(expected), $"Hover tooltip is missing '{expected}'.");
+            Equal(cachedCount, cache.CachedCount);
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(tooltip.ActualWidth), (int)Math.Ceiling(tooltip.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(tooltip);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            var path = Path.Combine(_root, image.IsLocationFromXmp ? "hover-xmp.png" : "hover-exif.png");
+            using (var stream = File.Create(path)) encoder.Save(stream);
+            Console.WriteLine($"Hover render: {path}");
+        }
+        finally { tooltip.IsOpen = false; }
+    }
+
+    private static void GoogleMapsLinks()
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            Equal("https://www.google.com/maps/search/?api=1&query=51.5%2C-0.12",
+                GoogleMapsService.CreateLocationUri(new PhotoLocation(51.5, -0.12, 25))!.AbsoluteUri);
+            Equal("https://www.google.com/maps/search/?api=1&query=-33.5%2C-70.75",
+                GoogleMapsService.CreateLocationUri(new PhotoLocation(-33.5, -70.75, null))!.AbsoluteUri);
+            Equal("https://www.google.com/maps/search/?api=1&query=0.0000001%2C30",
+                GoogleMapsService.CreateLocationUri(new PhotoLocation(0.0000001, 30, null))!.AbsoluteUri);
+            Check(GoogleMapsService.CreateLocationUri(new PhotoLocation(0, 20, null)) is not null, "Equator location rejected.");
+            Check(GoogleMapsService.CreateLocationUri(new PhotoLocation(48, 0, null)) is not null, "Prime meridian location rejected.");
+            foreach (var invalid in new PhotoLocation?[] { null, new(0, 0, null), new(91, 0, null), new(40, -181, null),
+                         new(double.NaN, 10, null), new(40, double.PositiveInfinity, null) })
+                Check(GoogleMapsService.CreateLocationUri(invalid) is null, "Invalid location produced a map link.");
+        }
+        finally { CultureInfo.CurrentCulture = originalCulture; }
+    }
+
+    private static void LocationContextMenus()
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var source = Catalog.ReadImage(Fixture("map-menu/source.jpg", true, jpeg: true), false, loadThumbnail: false);
+        var sidecar = Catalog.ReadImage(Fixture("map-menu/sidecar.arw", false), true, loadThumbnail: false);
+        sidecar.SetDisplayedMetadata(new PhotoLocation(51.5, -0.12, null), CaptureTime, true, PhotoLocationSource.Xmp);
+        var missing = Catalog.ReadImage(Fixture("map-menu/missing.arw", false), true, loadThumbnail: false);
+        var opened = new List<Uri>();
+        var window = new MainWindow(new SettingsService(Path.Combine(_root, "map-menu/settings.json")), opened.Add)
+        {
+            ShowActivated = false, ShowInTaskbar = false
+        };
+        try
+        {
+            window.SourceImages.ReplaceAll([source]);
+            window.DestinationImages.ReplaceAll([sidecar, missing]);
+            window.OnlyUnlocated = false;
+            window.SelectClosestMatch = false;
+            window.Show();
+            window.UpdateLayout();
+            var sourceList = (ListBox)window.FindName("sourceLocation");
+            var destinationList = (ListBox)window.FindName("destination");
+            sourceList.SelectedItem = source;
+            destinationList.SelectAll();
+            CheckMenu(sourceList, source, "https://www.google.com/maps/search/?api=1&query=48.85666667%2C2.35083333");
+            CheckMenu(destinationList, sidecar, "https://www.google.com/maps/search/?api=1&query=51.5%2C-0.12");
+            CheckMenu(destinationList, missing, null);
+            Equal(2, destinationList.SelectedItems.Count);
+
+            var owner = MenuOwner(destinationList, missing);
+            var menu = owner.ContextMenu!;
+            try
+            {
+                menu.PlacementTarget = owner;
+                menu.IsOpen = true;
+                var entry = (MenuItem)menu.Items[0];
+                PumpUntil(() => ReferenceEquals(menu.DataContext, missing) && !entry.IsEnabled);
+                missing.SetDisplayedMetadata(new PhotoLocation(-33.5, -70.75, null), CaptureTime, true, PhotoLocationSource.Xmp);
+                PumpUntil(() => entry.IsEnabled);
+                entry.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Equal("https://www.google.com/maps/search/?api=1&query=-33.5%2C-70.75", opened[^1].AbsoluteUri);
+                missing.SetDisplayedMetadata(null, CaptureTime, true, PhotoLocationSource.None);
+                PumpUntil(() => !entry.IsEnabled);
+            }
+            finally { menu.IsOpen = false; }
+        }
+        finally { window.Close(); }
+
+        void CheckMenu(ListBox list, ImageItem image, string? expectedUri)
+        {
+            var owner = MenuOwner(list, image);
+            var menu = owner.ContextMenu!;
+            try
+            {
+                menu.PlacementTarget = owner;
+                menu.IsOpen = true;
+                var entry = (MenuItem)menu.Items[0];
+                PumpUntil(() => ReferenceEquals(menu.DataContext, image));
+                Equal("Show location", (string)entry.Header);
+                Equal(expectedUri is not null, entry.IsEnabled);
+                var count = opened.Count;
+                entry.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Equal(count + (expectedUri is null ? 0 : 1), opened.Count);
+                if (expectedUri is not null) Equal(expectedUri, opened[^1].AbsoluteUri);
+            }
+            finally { menu.IsOpen = false; }
+        }
+
+        static FrameworkElement MenuOwner(ListBox list, ImageItem image) =>
+            Descendants<FrameworkElement>((ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(image))
+                .Single(element => element.ContextMenu is not null);
+    }
+
     private static ImageItem TimedImage(string path, DateTime? original, bool located,
         DateTime? displayTime = null, bool exifLocation = true)
     {
@@ -392,7 +579,8 @@ internal static class Program
             FilePath = path, OriginalCaptureTime = original,
             ExifLocation = located && exifLocation ? Paris : null
         };
-        image.SetDisplayedMetadata(located ? Paris : null, displayTime ?? original, located && !exifLocation);
+        image.SetDisplayedMetadata(located ? Paris : null, displayTime ?? original, located && !exifLocation,
+            !located ? PhotoLocationSource.None : exifLocation ? PhotoLocationSource.Exif : PhotoLocationSource.Xmp);
         return image;
     }
 
@@ -413,7 +601,7 @@ internal static class Program
         var sidecarLocated = TimedImage("sidecar.arw", CaptureTime, true, CaptureTime.AddHours(6), exifLocation: false);
         Equal(adjusted, SourceMatchService.FindClosest([unadjusted, adjusted], sidecarLocated, 6));
         // A time in a sidecar without a location must not be shifted again instead of the original EXIF.
-        raw.SetDisplayedMetadata(null, CaptureTime.AddHours(6), true);
+        raw.SetDisplayedMetadata(null, CaptureTime.AddHours(6), true, PhotoLocationSource.None);
         Equal(adjusted, SourceMatchService.FindClosest([unadjusted, adjusted], raw, 6));
 
         var negative = Photo("negative", CaptureTime.AddHours(-3.5));
@@ -463,6 +651,35 @@ internal static class Program
             var bounds = selectedCard.TransformToAncestor(sourceList).TransformBounds(new Rect(selectedCard.RenderSize));
             Check(bounds.IntersectsWith(new Rect(sourceList.RenderSize)), "Matched source was selected but not scrolled into view.");
             Check(Descendants<ListBoxItem>(sourceList).Count() < 40, "Matching materialized the entire source list.");
+
+            var closestCheckBox = (CheckBox)window.FindName("selectClosestMatchCheckBox");
+            Equal(true, closestCheckBox.IsChecked);
+            closestCheckBox.IsChecked = false;
+            sourceList.SelectedItem = sources[5];
+            destinationList.SelectedItem = located;
+            Equal(sources[5], window.SelectedSource);
+            window.TimeDifferenceHours = 6.5;
+            window.MatchWindowMinutes = 15;
+            Equal(sources[5], window.SelectedSource);
+            destinationList.SelectedItem = noTime;
+            Equal(sources[5], window.SelectedSource);
+            Check(!new SettingsService(Path.Combine(_root, "matching-ui/settings.json")).Load(out _).SelectClosestMatch,
+                "Checkbox state was not saved immediately.");
+            closestCheckBox.IsChecked = true;
+            Check(window.SelectedSource is null, "Re-enabling matching did not clear an unmatched manual source.");
+            closestCheckBox.IsChecked = false;
+            sourceList.SelectedItem = sources[5];
+            destinationList.SelectedItem = unlocated;
+            window.UpdateLayout();
+            var manualCard = (ListBoxItem)destinationList.ItemContainerGenerator.ContainerFromItem(unlocated);
+            manualCard.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseUpEvent });
+            Equal(sources[5], window.SelectedSource);
+            closestCheckBox.IsChecked = true;
+            Equal(sources[105], window.SelectedSource);
+            window.TimeDifferenceHours = 6;
+            window.MatchWindowMinutes = 60;
+            Equal(sources[75], window.SelectedSource);
 
             destinationList.SelectedItems.Add(located);
             Equal(2, destinationList.SelectedItems.Count);
@@ -549,7 +766,7 @@ internal static class Program
             stream.SetLength(700 + previewLength);
         }
         var baseline = GC.GetTotalMemory(forceFullCollection: true);
-        var thumbnails = Enumerable.Range(0, 12).Select(_ => ImageCatalogService.LoadThumbnail(path)).ToArray();
+        var thumbnails = Enumerable.Range(0, 12).Select(_ => Catalog.LoadThumbnail(path)).ToArray();
         var retainedBytes = GC.GetTotalMemory(forceFullCollection: true) - baseline;
         Check(thumbnails.All(t => t is { IsFrozen: true }), "Detached thumbnails were not decoded.");
         Check(retainedBytes < 12 * 1024 * 1024, $"Small thumbnails retained {retainedBytes / 1024 / 1024:N0} MB of compressed preview buffers.");
@@ -560,7 +777,7 @@ internal static class Program
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(portrait));
         using (var stream = File.Create(portraitPath)) encoder.Save(stream);
-        var thumbnail = ImageCatalogService.LoadThumbnail(portraitPath)!;
+        var thumbnail = Catalog.LoadThumbnail(portraitPath)!;
         Check(thumbnail.PixelWidth <= ImageCatalogService.ThumbnailSize && thumbnail.PixelHeight <= ImageCatalogService.ThumbnailSize,
             "A portrait thumbnail exceeded the pixel budget.");
         Check(Math.Abs((double)thumbnail.PixelWidth / thumbnail.PixelHeight - 80d / 4000) < 0.01, "Portrait aspect ratio changed.");
@@ -627,6 +844,19 @@ internal static class Program
             var realized = Descendants<ListBoxItem>(list).Count();
             Check(realized is > 0 and < 100, $"Grid realized {realized} cards for 1,200 files.");
             PumpUntil(() => Descendants<ThumbnailImage>(list).All(i => i.Source is not null));
+
+            var firstCard = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
+            var hoveredOwner = Descendants<FrameworkElement>(firstCard).Single(element => element.ToolTip is ToolTip);
+            var hoveredTip = (ToolTip)hoveredOwner.ToolTip;
+            hoveredTip.PlacementTarget = hoveredOwner;
+            hoveredTip.IsOpen = true;
+            PumpUntil(() => Descendants<Image>(hoveredTip).Any(image => image.Name == "HoverPreviewImage" && image.Source is not null));
+            var hoveredMenu = hoveredOwner.ContextMenu!;
+            hoveredMenu.PlacementTarget = hoveredOwner;
+            hoveredMenu.IsOpen = true;
+            list.ScrollIntoView(list.Items[100]);
+            window.UpdateLayout();
+            PumpUntil(() => !hoveredTip.IsOpen && !hoveredMenu.IsOpen);
 
             for (var index = 0; index < 1200; index += 100)
             {

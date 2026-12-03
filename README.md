@@ -17,14 +17,23 @@ creates or updates `DSC01234.xmp` in the same folder.
 
 - Two thumbnail collections: a single-selection **Source location** list and a
   multiselection **Destination** list.
-- Capture dates and times below each image, with a globe overlay when location
-  information is available.
+- Capture dates and times below each image, with a globe corner overlay for EXIF
+  locations and an **xmp** corner badge when the displayed location comes from
+  an XMP sidecar. A sidecar containing only a timestamp does not change an EXIF
+  globe; valid sidecar coordinates take precedence when both sources exist.
+- Hover over a photo in either collection for a larger thumbnail, filename,
+  capture time, location source and coordinates, and full file path. Hover
+  previews reuse the cached thumbnail and close when their card is recycled.
+- Right-click a photo and choose **Show location** to open Google Maps in your
+  default browser with a pin at its displayed EXIF or XMP coordinates. The menu
+  item is disabled when the photo has no valid location.
 - Folder pickers and editable file-pattern lists, including `*.jpg`, `*.dng`,
   and `*.arw`. Combine patterns with semicolons, such as `*.jpg;*.jpeg;*.heic`.
 - An **Only show unlocated images** filter for destinations, including location
   information already saved in XMP sidecars.
 - Automatic selection and scrolling to the closest eligible source photo when
-  you select a destination photo.
+  you select a destination photo, controlled by the **Select closest match**
+  checkbox (checked by default).
 - A saved time-zone difference picker and a maximum time gap for matching.
 - Background preview loading, recycled image cards, and a bounded thumbnail
   cache for browsing large folders.
@@ -70,10 +79,13 @@ After building, the executable is at
 4. Set **Match within (minutes)** to the largest acceptable time gap between a
    destination and a source. The default is **60 minutes**. Choices are 15, 30,
    45, 60, 75, 90, 105, 120, 180, 240, 300, 360, 420, and 480 minutes.
-5. Select a destination photo. RawTag selects and reveals the closest source
+5. Leave **Select closest match** checked and select a destination photo.
+   RawTag selects and reveals the closest source
    photo with a capture time and valid EXIF location, provided it is within the
    chosen time window. If there is no match, the source selection is cleared.
-   You can also choose a source photo manually.
+   Clear **Select closest match** to choose a source manually and keep that
+   selection while choosing destinations. This preference is saved between
+   sessions.
 6. Use Ctrl+click, Shift+click, **Select all**, or **Select none** to manage the
    destination selection. Check the selected source, then click
    **Update Location**.
@@ -83,7 +95,7 @@ multiple destinations does not assign a different source location to each one.
 The update button requires a source with valid EXIF GPS coordinates and at least
 one selected destination.
 
-Updated photos acquire a globe indicator and disappear from the destination view
+Updated photos acquire an **xmp** badge and disappear from the destination view
 while **Only show unlocated images** is enabled. Uncheck the filter to see them
 again. The status area reports successful sidecar writes and failures.
 
@@ -99,7 +111,10 @@ matched against reference photos around 14:00. A reference at 14:07 qualifies
 with a 15-minute match window; one at 14:16 does not. The window applies before
 and after the adjusted time, including its exact boundary.
 
-Changing either matching setting immediately rechecks the active destination.
+While **Select closest match** is checked, changing either matching setting
+immediately rechecks the active destination. Rechecking the checkbox matches the
+currently active destination; while it is unchecked, automatic searches leave the
+source selection alone.
 Equal-distance matches favor the earlier source photo. Photos without a usable
 capture time cannot be matched automatically. Coordinates of `(0, 0)` are treated
 as missing GPS data.

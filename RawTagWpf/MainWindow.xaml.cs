@@ -17,6 +17,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly SettingsService _settingsService;
     private readonly ImageCatalogService _catalog = new();
     private readonly XmpSidecarService _sidecars = new();
+    private readonly Action<Uri> _openMap;
     private CancellationTokenSource? _operation;
     private ImageItem? _selectedSource;
     private ImageItem? _activeDestination;
@@ -88,11 +89,25 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
+    public bool SelectClosestMatch
+    {
+        get => Settings.SelectClosestMatch;
+        set
+        {
+            if (Settings.SelectClosestMatch == value) return;
+            Settings.SelectClosestMatch = value;
+            OnPropertyChanged();
+            SaveSettings();
+            if (value && IsIdle) MatchActiveDestination();
+        }
+    }
+
     public MainWindow() : this(new SettingsService()) { }
 
-    public MainWindow(SettingsService settingsService)
+    public MainWindow(SettingsService settingsService, Action<Uri>? openMap = null)
     {
         _settingsService = settingsService;
+        _openMap = openMap ?? GoogleMapsService.OpenInDefaultBrowser;
         Settings = _settingsService.Load(out var warning);
         SourceView = CollectionViewSource.GetDefaultView(SourceImages);
         DestinationView = CollectionViewSource.GetDefaultView(DestinationImages);
@@ -241,6 +256,28 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             MatchDestination((ImageItem)e.AddedItems[0]!);
     }
 
+    private static void ClosePhotoPopups(object sender)
+    {
+        if (sender is not FrameworkElement owner) return;
+        if (owner.ToolTip is ToolTip tooltip) tooltip.IsOpen = false;
+        if (owner.ContextMenu is { } menu) menu.IsOpen = false;
+    }
+
+    private void PhotoCard_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e) => ClosePhotoPopups(sender);
+    private void PhotoCard_Unloaded(object sender, RoutedEventArgs e) => ClosePhotoPopups(sender);
+
+    private void ShowLocation_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { CommandParameter: ImageItem image }) return;
+        var uri = GoogleMapsService.CreateLocationUri(image.Location);
+        if (uri is null) return;
+        try { _openMap(uri); }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            MessageBox.Show(this, $"Could not open Google Maps.\n\n{ex.Message}", "Show location", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void Destination_PreviewMouseUp(object sender, MouseButtonEventArgs e)
     {
         // Also handle clicks on an already-selected image, or the endpoint of a Shift selection.
@@ -267,6 +304,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (_closing || _closeRequested) return;
         _activeDestination = image;
+        if (!SelectClosestMatch) return;
         var match = SourceMatchService.FindClosest(SourceImages, image, TimeDifferenceHours, MatchWindowMinutes);
         SelectedSource = match;
         if (match is not null) sourceLocation.ScrollIntoView(match);
@@ -316,7 +354,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         catch (OperationCanceledException) { canceled = true; }
         finally
         {
-            foreach (var result in succeeded) result.Image.SetDisplayedMetadata(location, result.Time, true);
+            foreach (var result in succeeded)
+                result.Image.SetDisplayedMetadata(location, result.Time, true, PhotoLocationSource.Xmp);
             DestinationView.Refresh();
             EndOperation();
         }

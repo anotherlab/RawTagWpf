@@ -19,6 +19,30 @@
    <Setter Property="Margin" Value="0,10,0,5" /><Setter Property="FontWeight" Value="SemiBold" />
    <Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="#59657B" />
   </Style>
+  <DataTemplate x:Key="PhotoHoverTemplate">
+   <StackPanel Width="360">
+    <Grid Height="270">
+     <Border Background="#F3F5FA" BorderBrush="#DCE1EB" BorderThickness="1" CornerRadius="6" />
+     <TextBlock Text="{Binding PlacementTarget.Tag.PreviewStatus, RelativeSource={RelativeSource AncestorType=ToolTip}}" Foreground="#69758A" FontSize="12"
+      HorizontalAlignment="Center" VerticalAlignment="Center">
+      <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" />
+       <Style.Triggers><DataTrigger Binding="{Binding PlacementTarget.Tag.Source, RelativeSource={RelativeSource AncestorType=ToolTip}}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+      </Style></TextBlock.Style>
+     </TextBlock>
+     <Image x:Name="HoverPreviewImage" Source="{Binding PlacementTarget.Tag.Source, RelativeSource={RelativeSource AncestorType=ToolTip}}"
+      Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+    </Grid>
+    <TextBlock Text="{Binding FileName}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,4" />
+    <TextBlock Text="{Binding CaptureTimeText}" FontSize="12" Margin="0,0,0,4" />
+    <TextBlock Text="{Binding LocationSourceText}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" />
+    <TextBlock Text="{Binding FilePath}" FontSize="11" Foreground="#69758A" TextWrapping="Wrap" />
+    <TextBlock Text="{Binding ReadWarning}" FontSize="11" Foreground="#99621B" TextWrapping="Wrap" Margin="0,8,0,0">
+     <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Visible" />
+      <Style.Triggers><DataTrigger Binding="{Binding ReadWarning}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers>
+     </Style></TextBlock.Style>
+    </TextBlock>
+   </StackPanel>
+  </DataTemplate>
   <Style x:Key="ImageList" TargetType="ListBox">
    <Setter Property="Background" Value="#F8F9FC" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="7" />
    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" /><Setter Property="ScrollViewer.CanContentScroll" Value="True" />
@@ -31,7 +55,7 @@
      <Setter Property="Margin" Value="4" /><Setter Property="Padding" Value="7" />
      <Setter Property="Width" Value="164" /><Setter Property="Height" Value="186" />
      <Setter Property="Background" Value="White" /><Setter Property="BorderBrush" Value="#E2E6EE" /><Setter Property="BorderThickness" Value="1" />
-     <Setter Property="ToolTip" Value="{Binding Details}" /><Setter Property="AutomationProperties.Name" Value="{Binding FileName}" />
+     <Setter Property="AutomationProperties.Name" Value="{Binding FileName}" />
      <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="ListBoxItem">
        <Border x:Name="Card" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
@@ -47,7 +71,19 @@
    </Setter.Value></Setter>
    <Setter Property="ItemTemplate"><Setter.Value>
     <DataTemplate>
-     <StackPanel Width="148">
+     <StackPanel Width="148" Tag="{Binding ElementName=ThumbnailPreview}"
+      ToolTipService.InitialShowDelay="400" ToolTipService.ShowDuration="30000"
+      DataContextChanged="PhotoCard_DataContextChanged" Unloaded="PhotoCard_Unloaded">
+      <StackPanel.ToolTip>
+       <ToolTip Content="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
+        ContentTemplate="{StaticResource PhotoHoverTemplate}" Background="White" Foreground="#202A40"
+        BorderBrush="#DCE1EB" BorderThickness="1" Padding="12" MaxWidth="400" />
+      </StackPanel.ToolTip>
+      <StackPanel.ContextMenu>
+       <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+        <MenuItem Header="Show location" IsEnabled="{Binding HasLocation}" CommandParameter="{Binding}" Click="ShowLocation_Click" />
+       </ContextMenu>
+      </StackPanel.ContextMenu>
       <Grid Height="108">
        <Border Background="#E7EBF2" CornerRadius="4" />
        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -59,9 +95,15 @@
        </StackPanel>
        <controls:ThumbnailImage x:Name="ThumbnailPreview" Item="{Binding}"
         Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-       <Border Width="26" Height="26" CornerRadius="13" Margin="5" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#147D72"
-        Visibility="{Binding HasLocation, Converter={StaticResource BooleanVisibility}}" ToolTip="{Binding LocationText}">
+       <Border x:Name="ExifLocationBadge" Width="26" Height="26" CornerRadius="13" Margin="5" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#147D72"
+        Visibility="{Binding IsLocationFromExif, Converter={StaticResource BooleanVisibility}}"
+        AutomationProperties.Name="Location from EXIF">
         <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="White" VerticalAlignment="Center" HorizontalAlignment="Center" />
+       </Border>
+       <Border x:Name="XmpLocationBadge" Width="38" Height="24" CornerRadius="5" Margin="5" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#315BD6"
+        Visibility="{Binding IsLocationFromXmp, Converter={StaticResource BooleanVisibility}}"
+        AutomationProperties.Name="Location from XMP sidecar">
+        <TextBlock Text="xmp" FontSize="12" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" HorizontalAlignment="Center" />
        </Border>
       </Grid>
       <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" Margin="1,8,0,3" TextTrimming="CharacterEllipsis" />
@@ -108,7 +150,7 @@
       <DockPanel><Button DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0" Click="BrowseSource_Click" AutomationProperties.Name="Choose source image folder" /><TextBox Text="{Binding Settings.SourceFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Source image folder" /></DockPanel>
       <TextBlock Text="File pattern" Style="{StaticResource FieldLabel}" />
       <ComboBox IsEditable="True" ItemsSource="{Binding FilePatterns}" Text="{Binding Settings.SourcePattern, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Source file pattern" />
-      <TextBlock Text="Globe = location available" Height="18" FontSize="11" Foreground="#69758A" Margin="0,9,0,8" />
+      <TextBlock Text="Globe = EXIF location" Height="18" FontSize="11" Foreground="#69758A" Margin="0,9,0,8" />
       <Button Content="Refresh" Click="RefreshSource_Click" HorizontalAlignment="Left" AutomationProperties.Name="Refresh source photos" />
      </StackPanel>
      <Grid Grid.Row="1">
@@ -129,8 +171,16 @@
       <DockPanel><Button DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0" Click="BrowseDestination_Click" AutomationProperties.Name="Choose destination image folder" /><TextBox Text="{Binding Settings.DestinationFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Destination image folder" /></DockPanel>
       <TextBlock Text="File pattern" Style="{StaticResource FieldLabel}" />
       <ComboBox IsEditable="True" ItemsSource="{Binding FilePatterns}" Text="{Binding Settings.DestinationPattern, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Destination file pattern" />
-      <CheckBox Content="Only show unlocated images" IsChecked="{Binding OnlyUnlocated}" Height="18" Margin="0,9,0,8" />
-      <Button Content="Refresh" Click="RefreshDestination_Click" HorizontalAlignment="Left" AutomationProperties.Name="Refresh destination photos" />
+      <StackPanel Orientation="Horizontal" Height="18" Margin="0,9,0,8">
+       <CheckBox Content="Only show unlocated images" IsChecked="{Binding OnlyUnlocated}" VerticalAlignment="Center" />
+       <CheckBox x:Name="selectClosestMatchCheckBox" Content="Select closest match" IsChecked="{Binding SelectClosestMatch, Mode=TwoWay}"
+        Margin="16,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Select closest match"
+        ToolTip="Automatically select the closest source photo. Clear to keep your manually selected source while choosing destination photos." />
+      </StackPanel>
+      <DockPanel LastChildFill="False">
+       <Button DockPanel.Dock="Left" Content="Refresh" Click="RefreshDestination_Click" AutomationProperties.Name="Refresh destination photos" />
+       <TextBlock Text="Globe = EXIF · xmp = sidecar" FontSize="10" Foreground="#69758A" Margin="12,0,0,0" VerticalAlignment="Center" />
+      </DockPanel>
      </StackPanel>
      <Grid Grid.Row="1">
       <ListBox x:Name="destination" ItemsSource="{Binding DestinationView}" SelectionMode="Extended"

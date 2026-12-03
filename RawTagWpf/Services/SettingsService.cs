@@ -11,6 +11,7 @@ public sealed class AppSettings
     public string DestinationFolder { get; set; } = "";
     public string DestinationPattern { get; set; } = "*.arw";
     public bool OnlyUnlocated { get; set; } = true;
+    public bool SelectClosestMatch { get; set; } = true;
     public double TimeDifferenceHours { get; set; } = TimeDifference.DefaultHours;
     public int MatchWindowMinutes { get; set; } = MatchWindow.DefaultMinutes;
     public double? Left { get; set; }

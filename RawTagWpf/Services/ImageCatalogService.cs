@@ -96,6 +96,7 @@ public sealed class ImageCatalogService
         }
 
         var location = exifLocation;
+        var locationSource = exifLocation is not null ? PhotoLocationSource.Exif : PhotoLocationSource.None;
         var displayTime = time;
         var hasSidecar = readSidecars && File.Exists(Path.ChangeExtension(path, ".xmp"));
         if (hasSidecar)
@@ -103,7 +104,11 @@ public sealed class ImageCatalogService
             try
             {
                 var (Location, CaptureTime) = _sidecars.Read(Path.ChangeExtension(path, ".xmp"));
-                location = Location ?? location;
+                if (Location is { IsValid: true })
+                {
+                    location = Location;
+                    locationSource = PhotoLocationSource.Xmp;
+                }
                 displayTime = CaptureTime ?? displayTime;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
@@ -119,7 +124,7 @@ public sealed class ImageCatalogService
             FilePath = Path.GetFullPath(path), OriginalCaptureTime = time, ExifLocation = exifLocation,
             Thumbnail = thumbnail, ReadWarning = warnings.Count > 0 ? string.Join("\n", warnings) : null
         };
-        item.SetDisplayedMetadata(location, displayTime, hasSidecar);
+        item.SetDisplayedMetadata(location, displayTime, hasSidecar, locationSource);
         return item;
     }
 
