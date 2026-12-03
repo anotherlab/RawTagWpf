@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="RawTagWpf/RawTagWpf.csproj" />
+  <Project Path="RawTagWpf.Tests/RawTagWpf.Tests.csproj" />
+</Solution>
