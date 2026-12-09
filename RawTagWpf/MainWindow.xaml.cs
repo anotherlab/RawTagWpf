@@ -109,7 +109,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _settingsService = settingsService;
         _openMap = openMap ?? GoogleMapsService.OpenInDefaultBrowser;
         Settings = _settingsService.Load(out var warning);
-        SourceView = CollectionViewSource.GetDefaultView(SourceImages);
+        SourceView = new ListCollectionView(SourceImages)
+        {
+            CustomSort = Comparer<ImageItem>.Create((left, right) =>
+            {
+                var order = (left.OriginalCaptureTime is null).CompareTo(right.OriginalCaptureTime is null);
+                if (order == 0) order = Nullable.Compare(left.OriginalCaptureTime, right.OriginalCaptureTime);
+                return order != 0 ? order : StringComparer.OrdinalIgnoreCase.Compare(left.FileName, right.FileName);
+            })
+        };
         DestinationView = CollectionViewSource.GetDefaultView(DestinationImages);
         DestinationView.Filter = item => !OnlyUnlocated || item is ImageItem { HasLocation: false };
         InitializeComponent();

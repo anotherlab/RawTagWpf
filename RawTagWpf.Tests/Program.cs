@@ -634,7 +634,7 @@ internal static class Program
         try
         {
             window.OnlyUnlocated = false;
-            window.SourceImages.ReplaceAll(sources);
+            window.SourceImages.ReplaceAll(sources.Reverse());
             window.DestinationImages.ReplaceAll([unlocated, located, corrected, noTime]);
             window.Show();
             window.UpdateLayout();
